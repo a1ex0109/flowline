@@ -2746,24 +2746,25 @@ def save_services():
 def save_staff():
     data = request.get_json()
     staff = data.get("staff", [])
-    print(staff)
 
     session_db = Session()
     try:
         if not staff:
             session_db.query(ProviderStaff).filter(
+                ProviderStaff.is_owner == False,
                 ProviderStaff.provider_id == current_user.id
             ).delete()
             session_db.commit()
             emit_to_user("message", {"message": "Personal erfolgreich gelöscht."})
             return jsonify({"message": "Personal erfolgreich gelöscht."}), 200
 
+        kept_ids = set()
+
         for s in staff:
             raw_id = s.get("id")
             sid = int(raw_id) if raw_id not in (None, "") else None
             name = s.get("name", "").strip()
             email = s.get("email", "").strip()
-
             if not sid:
                 password = s.get("password", "").strip()
 
@@ -2791,15 +2792,16 @@ def save_staff():
                     return jsonify({"error": f"Ungültige Domain: {email}"}), 400
 
                 try:
-                    session_db.add(ProviderStaff(
+                    new_staff = ProviderStaff(
                         provider_id=current_user.id,
                         name=name,
                         is_owner=False,
                         email=email,
                         password_hash=password_hash
-                    ))
+                    )
 
-                    session_db.commit()
+                    session_db.add(new_staff)
+                    kept_ids.add(new_staff.id)
 
                 except IntegrityError:
                     session_db.rollback()
@@ -2807,16 +2809,26 @@ def save_staff():
                         "error": f"Ein Mitarbeiter mit dieser E-Mail-Adresse existiert bereits."})
                     return jsonify({"error": f"Mitarbeiter mit dieser E-Mail existiert bereits."}), 400
             else:
+                kept_ids.add(sid)
+
                 existing_member = session_db.query(ProviderStaff).filter_by(
                     id=sid,
                     provider_id=current_user.id
                 ).first()
 
-                existing_member.name = name
-                existing_member.email = email
+                if existing_member:
+                    existing_member.name = name
+                    existing_member.email = email
 
-                session_db.commit()
+        if kept_ids:
+            print(kept_ids, "kept_ids")
+            session_db.query(ProviderStaff).filter(
+                ProviderStaff.is_owner == False,
+                ProviderStaff.provider_id == current_user.id,
+                ProviderStaff.id.notin_(kept_ids)
+            ).delete()
 
+        session_db.commit()
 
         emit_to_user("message", {"message": "Personal erfolgreich gespeichert."})
         return jsonify({"message": "Personal erfolgreich gespeichert."}), 200
