@@ -2746,63 +2746,77 @@ def save_services():
 def save_staff():
     data = request.get_json()
     staff = data.get("staff", [])
+    print(staff)
 
     session_db = Session()
     try:
-        session_db.query(ProviderStaff).filter(
-            ProviderStaff.provider_id == current_user.id
-        ).delete()
-
-        session_db.commit()
+        if not staff:
+            session_db.query(ProviderStaff).filter(
+                ProviderStaff.provider_id == current_user.id
+            ).delete()
+            session_db.commit()
+            emit_to_user("message", {"message": "Personal erfolgreich gelöscht."})
+            return jsonify({"message": "Personal erfolgreich gelöscht."}), 200
 
         for s in staff:
+            raw_id = s.get("id")
+            sid = int(raw_id) if raw_id not in (None, "") else None
             name = s.get("name", "").strip()
             email = s.get("email", "").strip()
-            password = s.get("password", "").strip()
-            password_hash = bcrypt.generate_password_hash(password).decode()
-            if isinstance(password_hash, bytes):
-                password_hash = password_hash.decode('utf-8')
 
-            email_already_exists = session_db.query(ProviderStaff).filter(
-                ProviderStaff.email == email,
-                ProviderStaff.provider_id != current_user.id
-            ).first()
+            if not sid:
+                password = s.get("password", "").strip()
 
-            if email_already_exists:
-                emit_to_user("error", {"error": f"Die E-Mail-Adresse '{email}' wird bereits verwendet."})
-                return jsonify({"error": f"E-Mail existiert bereits."})
+                if not name or not email or not password:
+                    continue
 
-            if not name or not email or not password:
-                continue
+                password_hash = bcrypt.generate_password_hash(password).decode()
 
-            if not check_email_domain(email):
-                session_db.rollback()
-                emit_to_user("error", {
-                    "error": f"Die E-Mail-Adresse '{email}' hat eine ungültige oder nicht existierende Domain."})
-                return jsonify({"error": f"Ungültige Domain: {email}"}), 400
+                if isinstance(password_hash, bytes):
+                    password_hash = password_hash.decode('utf-8')
 
-            try:
-                session_db.add(ProviderStaff(
-                    provider_id=current_user.id,
-                    name=name,
-                    is_owner=False,
-                    email=email,
-                    password_hash=password_hash
-                ))
+                email_already_exists = session_db.query(ProviderStaff).filter(
+                    ProviderStaff.email == email,
+                    ProviderStaff.provider_id != current_user.id
+                ).first()
+
+                if email_already_exists:
+                    emit_to_user("error", {"error": f"Die E-Mail-Adresse '{email}' wird bereits verwendet."})
+                    return jsonify({"error": f"E-Mail existiert bereits."})
+
+                if not check_email_domain(email):
+                    session_db.rollback()
+                    emit_to_user("error", {
+                        "error": f"Die E-Mail-Adresse '{email}' hat eine ungültige oder nicht existierende Domain."})
+                    return jsonify({"error": f"Ungültige Domain: {email}"}), 400
+
+                try:
+                    session_db.add(ProviderStaff(
+                        provider_id=current_user.id,
+                        name=name,
+                        is_owner=False,
+                        email=email,
+                        password_hash=password_hash
+                    ))
+
+                    session_db.commit()
+
+                except IntegrityError:
+                    session_db.rollback()
+                    emit_to_user("error", {
+                        "error": f"Ein Mitarbeiter mit dieser E-Mail-Adresse existiert bereits."})
+                    return jsonify({"error": f"Mitarbeiter mit dieser E-Mail existiert bereits."}), 400
+            else:
+                existing_member = session_db.query(ProviderStaff).filter_by(
+                    id=sid,
+                    provider_id=current_user.id
+                ).first()
+
+                existing_member.name = name
+                existing_member.email = email
 
                 session_db.commit()
 
-            except IntegrityError:
-                session_db.rollback()
-                a = session_db.query(ProviderStaff).filter_by(email=email).first()
-                print(a.provider_id, a.email)
-                emit_to_user("error", {
-                    "error": f"Ein Mitarbeiter mit dieser E-Mail-Adresse existiert bereits."})
-                return jsonify({"error": f"Mitarbeiter mit dieser E-Mail existiert bereits."}), 400
-
-        if not staff:
-            emit_to_user("message", {"message": "Personal erfolgreich gelöscht."})
-            return jsonify({"message": "Personal erfolgreich gelöscht."}), 200
 
         emit_to_user("message", {"message": "Personal erfolgreich gespeichert."})
         return jsonify({"message": "Personal erfolgreich gespeichert."}), 200

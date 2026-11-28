@@ -971,7 +971,7 @@
           <div class="staff-row">
             <div class="staff-name w-1/3 flex flex-row items-center gap-2">
                           <span class="badge ms-2" style="background-color: #d1e7dd; color: #0f5132; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold;">DU</span>
-              <input type="text" placeholder="Name z.B. Anna" value="${staff.name}"  disabled>
+              <input type="text" placeholder="Name z.B. Anna" value="${staff.name}" data-id="${staff.id}" disabled>
             </div>
             <div class="staff-email w-1/3">
               <input type="email" placeholder="E-Mail-Adresse" value="${staff.email}"  disabled>
@@ -986,7 +986,7 @@
         staffHtml += `
           <div class="staff-row">
             <div class="staff-name w-1/3">
-              <input type="text" placeholder="Name z.B. Anna" value="${staff.name}" required>
+              <input type="text" placeholder="Name z.B. Anna" value="${staff.name}" data-id="${staff.id}" required>
             </div>
             <div class="staff-email w-1/3">
               <input type="email" placeholder="E-Mail-Adresse" value="${staff.email}" required>
@@ -1063,7 +1063,7 @@
   function addStaffMember() {
     const list = document.getElementById('staff-list');
     const row = document.createElement('div');
-    row.className = 'staff-row';;
+    row.className = 'staff-row';
     row.innerHTML = `
       <div class="staff-name w-1/3">
         <input type="text" placeholder="Name z.B. Anna" required>
@@ -1074,7 +1074,7 @@
       <div class="staff-password w-1/3">
         <input type="password" placeholder="Passwort" minlength="8" required>
       </div>
-      <button onclick="this.closest('.staff-row').remove()" style="background:none;border:none;color:#9ca3af;cursor:pointer;font-size:18px;padding:0 4px;">✕</button>
+      <button type="button" onclick="this.closest('.staff-row').remove()" style="background:none;border:none;color:#9ca3af;cursor:pointer;font-size:18px;padding:0 4px;">✕</button>
     `;
     list.appendChild(row);
     row.querySelector('input').focus();
@@ -1111,11 +1111,20 @@
     const staff = [];
 
     staffRows.forEach(row => {
-        const name = row.querySelector(".staff-name input").value.trim();
-        const email = row.querySelector(".staff-email input").value.trim();
-        const password = row.querySelector(".staff-password input").value.trim();
-        if (name && email && password) {
+        const nameInput = row.querySelector(".staff-name input");
+        const emailInput = row.querySelector(".staff-email input");
+        const passwordInput = row.querySelector(".staff-password input");
+
+        const id = nameInput.dataset.id;
+        const name = nameInput.value.trim();
+        const email = emailInput.value.trim();
+        const password = id ? "" : passwordInput.value.trim();
+
+        if (!nameInput || nameInput.disabled) return;
+
+        if (name && email && (id || password)) {
             staff.push({
+              id: id,
               name: name,
               email: email,
               password: password
