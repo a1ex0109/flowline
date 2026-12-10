@@ -976,7 +976,7 @@
 
         currentAppointmentId = info.event.id;
         document.getElementById('modal-title').textContent = 'Termin bearbeiten';
-        document.getElementById('appointment-form').setAttribute('onsubmit', `submitForm('/dashboard/appointments/${info.event.id}/edit?staff_id=${activeStaffId}', 'appointment'); return false;`);
+        document.getElementById('appointment-form').setAttribute('onsubmit', `submitForm('/dashboard/appointments/${info.event.id}/edit', 'appointment'); return false;`);
         document.getElementById('appointment_customer_name').value = info.event.title || '';
         document.getElementById('appointment_datetime').value = info.event.startStr.slice(0, 16) || '';
         document.getElementById('appointment_phone').value = props.phone || '';
@@ -1000,7 +1000,7 @@
       async eventDrop(info) {
         state.calendar.setOption("eventOverlap", false);
 
-        const res = await fetch(`/dashboard/appointments/${info.event.id}/${info.event.extendedProps.type}/move?staff_id=${activeStaffId}`, {
+        const res = await fetch(`/dashboard/appointments/${info.event.id}/${info.event.extendedProps.type}/move`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ start: info.event.startStr.slice(0, 16) })

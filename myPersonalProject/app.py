@@ -653,7 +653,7 @@ def password_update_confirm():
 @app.route("/dashboard")
 def dashboard():
     if not current_user.is_authenticated:
-        return redirect("/login")
+        return redirect(url_for("provider_login_page"))
 
     session_db = Session()
 
@@ -760,12 +760,10 @@ def appointments():
     finally:
         session_db.close()
 
-@app.route("/dashboard/appointments/<int:appointment_id>/edit", methods=["POST", "GET"])
+@app.route("/dashboard/appointments/<int:appointment_id>/edit", methods=["POST"])
 @login_required
 def edit_appointment(appointment_id):
     provider_id = current_user.id
-    staff_id = request.args.get("staff_id")
-
     customer_name = request.form.get("customer_name")
     start_datetime = datetime.datetime.fromisoformat(
         request.form.get("appointment_datetime")
@@ -811,21 +809,23 @@ def edit_appointment(appointment_id):
         total_duration = sum(duration_list)
         end_datetime = (start_datetime + datetime.timedelta(minutes=total_duration)).astimezone()
 
+        appointment = session_db.query(Appointment).filter_by(
+            id=appointment_id,
+            provider_id=provider_id
+        ).first()
+
+        if not appointment:
+            emit_to_user("error", {"error": "Der Termin wurde nicht gefunden."})
+            return jsonify({"error": "Termin nicht gefunden."}), 404
+
+        staff_id = appointment.staff_id
+
         if has_conflict(provider_id, start_datetime, end_datetime, staff_id, appointment_id):
             emit_to_user("error", {
                 "error": "Dieser Zeitraum ist bereits vergeben."
             })
             return jsonify({"error": "Zeit bereits belegt."}), 400
 
-        appointment = session_db.query(Appointment).filter_by(
-            id=appointment_id,
-            provider_id=provider_id,
-            staff_id=staff_id
-        ).first()
-
-        if not appointment:
-            emit_to_user("error", {"error": "Der Termin wurde erfolgreich aktualisiert."})
-            return jsonify({"error": "Termin nicht gefunden."}), 404
 
         current_status = appointment.status if appointment else 'pending'
 
@@ -850,7 +850,6 @@ def edit_appointment(appointment_id):
         appointment.custom_duration = custom_duration
 
         appointment.status = current_status
-
         session_db.commit()
 
         emit_to_user("message", {"message": "Termin erfolgreich aktualisiert."})
@@ -917,7 +916,6 @@ def move_appointment(appointment_id, type):
     data = request.get_json()
     new_start = datetime.datetime.fromisoformat(data.get("start")).astimezone()
     now = datetime.datetime.now(datetime.timezone.utc).astimezone().replace(second=0, microsecond=0)
-    staff_id = request.args.get("staff_id")
 
     if type == "Walk-in":
         emit_to_user("error", {
@@ -931,7 +929,6 @@ def move_appointment(appointment_id, type):
         appointment = session_db.query(Appointment).filter_by(
             id=appointment_id,
             provider_id=current_user.id,
-            staff_id=staff_id
         ).first()
 
         if not appointment:
@@ -954,6 +951,8 @@ def move_appointment(appointment_id, type):
 
         duration_delta = datetime.timedelta(minutes=appointment.duration_minutes)
         end = new_start + duration_delta
+
+        staff_id = appointment.staff_id
 
         if has_conflict(current_user.id, new_start, end, staff_id, exclude_appointment_id=appointment_id):
             emit_to_user("error", {
@@ -988,7 +987,6 @@ def resize_appointment(appointment_id, type):
     start = datetime.datetime.fromisoformat(data.get("start")).astimezone()
     end = datetime.datetime.fromisoformat(data.get("end")).astimezone()
     diff = int((end - start).total_seconds() / 60)
-    staff_id = request.args.get("staff_id")
 
     session_db = Session()
     try:
@@ -996,12 +994,13 @@ def resize_appointment(appointment_id, type):
             appointment = session_db.query(Appointment).filter_by(
                 id=appointment_id,
                 provider_id=current_user.id,
-                staff_id=staff_id
             ).first()
 
             if not appointment:
                 emit_to_user("error", {"error": "Der Termin wurde nicht gefunden."})
                 return jsonify({"error": "Termin nicht gefunden."}), 404
+
+            staff_id = appointment.staff_id
 
             if has_conflict(current_user.id, start, end, staff_id, exclude_appointment_id=appointment_id):
                 emit_to_user("error", {
@@ -1024,7 +1023,6 @@ def resize_appointment(appointment_id, type):
             queue = session_db.query(QueueEntry).filter_by(
                 id=appointment_id,
                 provider_id=current_user.id,
-                staff_id=staff_id
             ).first()
 
             if not queue:
@@ -1102,11 +1100,19 @@ def get_services_by_ids(service_ids):
 
     return services
 
+def parse_staff_id(raw):
+    if raw in (None, "", "null", "None"):
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
 @app.route("/dashboard/appointments/today", methods=["GET"])
 @login_required
 def appointments_today():
     now = datetime.datetime.now(datetime.timezone.utc).astimezone().replace(second=0, microsecond=0)
-    staff_id = request.args.get("staff_id")
+    staff_id = parse_staff_id(request.args.get("staff_id"))
     today = now.date()
 
     day_start = datetime.datetime.combine(today, datetime.time.min)
@@ -1165,7 +1171,7 @@ def appointments_today():
 @app.route("/dashboard/appointments/next", methods=["GET"])
 @login_required
 def next_appointment():
-    staff_id = request.args.get("staff_id")
+    staff_id = parse_staff_id(request.args.get("staff_id"))
 
     session_db = Session()
 
@@ -1261,7 +1267,7 @@ def next_appointment():
 @app.route("/dashboard/appointments/current", methods=["GET"])
 @login_required
 def current_appointment():
-    staff_id = request.args.get("staff_id")
+    staff_id = parse_staff_id(request.args.get("staff_id"))
 
     session_db = Session()
 
@@ -1699,6 +1705,37 @@ def calculate_avg_waiting_time():
         session_db.close()
 
 # <--- Für die Timeline --->
+def pick_least_busy_staff(session_db, provider_id):
+    # 1. Kandidaten laden
+    staff_list = session_db.query(ProviderStaff).filter_by(provider_id=provider_id).all()
+    if not staff_list:
+        return None
+
+    staff_ids = [s.id for s in staff_list]
+
+    # 2. Auslastung pro Mitarbeiter messen (offene Minuten aus Warteschlange-Einträgen)
+    load_result = (
+        session_db.query(QueueEntry.staff_id, func.sum(QueueEntry.duration_minutes))
+        .filter(
+            QueueEntry.provider_id == provider_id,
+            QueueEntry.staff_id.in_(staff_ids),
+            QueueEntry.status.notin_(["completed", "no_show"]),
+        )
+        .group_by(QueueEntry.staff_id)
+        .all()
+    )
+
+    load_map = {staff_id: total_minutes or 0 for staff_id, total_minutes in load_result}
+    for sid in staff_ids:
+        load_map.setdefault(sid, 0)
+
+    # 3. Den mit der geringsten Last wählen, Gleichstand zufällig auflösen
+    min_load = min(load_map.values())
+    best_staff = [sid for sid, load in load_map.items() if load == min_load]
+
+    # 4. staff_id zurückgeben
+    return random.choice(best_staff)
+
 
 def load_appointments_for_timeline(provider_id, staff_id):
     session_db = Session()
@@ -1911,15 +1948,7 @@ def find_free_slot(start_time, duration, appointments, timeline):
 
 @app.route("/timeline")
 def get_timeline():
-    staff_id = request.args.get("staff_id")
-
-    if not staff_id or staff_id == "null" or staff_id == "None":
-        staff_id = None
-    else:
-        try:
-            staff_id = int(staff_id)
-        except ValueError:
-            staff_id = None
+    staff_id = parse_staff_id(request.args.get("staff_id"))
 
     session_db = Session()
     try:
@@ -3404,8 +3433,10 @@ def customer_join_queue(token):
         queue_id = new_entry.id
         session_db.commit()
 
-        appointments = load_appointments_for_timeline(settings.provider_id)
-        queue = load_queue_for_timeline(settings.provider_id)
+        least_busy_staff = pick_least_busy_staff(session_db, settings.provider_id)
+
+        appointments = load_appointments_for_timeline(settings.provider_id, least_busy_staff)
+        queue = load_queue_for_timeline(settings.provider_id, least_busy_staff)
 
         events = build_timeline(appointments, queue)
 
@@ -3623,8 +3654,8 @@ def customer_appointment_status_data(token):
 
         provider_id = appointment.provider_id
 
-        appointments = load_appointments_for_timeline(provider_id)
-        queue = load_queue_for_timeline(provider_id)
+        appointments = load_appointments_for_timeline(provider_id, appointment.staff_id)
+        queue = load_queue_for_timeline(provider_id, appointment.staff_id)
         events = build_timeline(appointments, queue)
 
         active_list = [e for e in events if e["status"] not in ("completed", "no_show")]

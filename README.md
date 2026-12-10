@@ -117,7 +117,7 @@ Not another enterprise platform with a 60-page onboarding guide — a focused to
 | QR self-registration | ✅ Done |
 | SMS reminders | ✅ Done |
 | Analytics dashboard | 📋 Planned |
-| Multi-staff support | 📋 Planned |
+| Multi-staff support | ✅ Almost Done |
 | Bug fix | 📋 Planned |
 
 ---
